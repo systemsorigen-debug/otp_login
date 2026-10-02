@@ -1,0 +1,140 @@
+{
+ "actions": [],
+ "allow_copy": 1,
+ "creation": "2026-08-21 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "gateway_url",
+  "static_parameters_section",
+  "parameters",
+  "use_post",
+  "use_json",
+  "rate_limit_section",
+  "enable_rate_limit",
+  "rate_limit_basis",
+  "rate_limit_column_break",
+  "request_otp_limit",
+  "request_otp_window_seconds",
+  "verify_otp_limit",
+  "verify_otp_window_seconds",
+  "log_retention_days"
+ ],
+ "fields": [
+  {
+   "description": "The endpoint that sends the WhatsApp OTP message",
+   "fieldname": "gateway_url",
+   "fieldtype": "Small Text",
+   "in_list_view": 1,
+   "label": "Gateway URL",
+   "reqd": 1
+  },
+  {
+   "fieldname": "static_parameters_section",
+   "fieldtype": "Column Break",
+   "width": "50%"
+  },
+  {
+   "description": "Request parameters sent to the gateway. Values may use {{otp}} and {{mobile_no}} placeholders.",
+   "fieldname": "parameters",
+   "fieldtype": "Table",
+   "label": "Parameters",
+   "options": "WhatsApp OTP Parameter"
+  },
+  {
+   "default": "0",
+   "fieldname": "use_post",
+   "fieldtype": "Check",
+   "label": "Use POST"
+  },
+  {
+   "default": "0",
+   "depends_on": "use_post",
+   "description": "Send parameters as a JSON body instead of form-encoded",
+   "fieldname": "use_json",
+   "fieldtype": "Check",
+   "label": "Use JSON Body"
+  },
+  {
+   "fieldname": "rate_limit_section",
+   "fieldtype": "Section Break",
+   "label": "Rate Limiting"
+  },
+  {
+   "default": "1",
+   "description": "A fixed, always-on abuse ceiling (100/hr request, 200/hr verify, per IP) still applies even when this is off.",
+   "fieldname": "enable_rate_limit",
+   "fieldtype": "Check",
+   "label": "Enable Rate Limiting"
+  },
+  {
+   "default": "IP Address",
+   "depends_on": "enable_rate_limit",
+   "fieldname": "rate_limit_basis",
+   "fieldtype": "Select",
+   "label": "Rate Limit Basis",
+   "options": "IP Address\nMobile Number"
+  },
+  {
+   "fieldname": "rate_limit_column_break",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "5",
+   "depends_on": "enable_rate_limit",
+   "fieldname": "request_otp_limit",
+   "fieldtype": "Int",
+   "label": "Request OTP: Max Calls"
+  },
+  {
+   "default": "3600",
+   "depends_on": "enable_rate_limit",
+   "fieldname": "request_otp_window_seconds",
+   "fieldtype": "Int",
+   "label": "Request OTP: Window (seconds)"
+  },
+  {
+   "default": "10",
+   "depends_on": "enable_rate_limit",
+   "fieldname": "verify_otp_limit",
+   "fieldtype": "Int",
+   "label": "Verify OTP: Max Calls"
+  },
+  {
+   "default": "3600",
+   "depends_on": "enable_rate_limit",
+   "fieldname": "verify_otp_window_seconds",
+   "fieldtype": "Int",
+   "label": "Verify OTP: Window (seconds)"
+  },
+  {
+   "default": "180",
+   "description": "How long to keep WhatsApp OTP Log rows before automatic daily cleanup.",
+   "fieldname": "log_retention_days",
+   "fieldtype": "Int",
+   "label": "Log Retention Days"
+  }
+ ],
+ "icon": "fa fa-whatsapp",
+ "idx": 1,
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-08-21 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "WhatsApp OTP Login",
+ "name": "WhatsApp OTP Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

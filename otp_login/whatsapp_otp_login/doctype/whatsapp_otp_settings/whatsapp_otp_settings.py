@@ -1,0 +1,46 @@
+# Copyright (c) 2026, Origen Systems and contributors
+# For license information, please see license.txt
+
+import frappe
+from frappe.model.document import Document
+from frappe.utils import cint
+
+
+class WhatsAppOTPSettings(Document):
+	# begin: auto-generated types
+	# This code is auto-generated. Do not modify anything in this block.
+
+	from typing import TYPE_CHECKING
+
+	if TYPE_CHECKING:
+		from frappe.types import DF
+		from otp_login.whatsapp_otp_login.doctype.whatsapp_otp_parameter.whatsapp_otp_parameter import (
+			WhatsAppOTPParameter,
+		)
+
+		enable_rate_limit: DF.Check
+		gateway_url: DF.SmallText
+		log_retention_days: DF.Int
+		parameters: DF.Table[WhatsAppOTPParameter]
+		rate_limit_basis: DF.Literal["IP Address", "Mobile Number"]
+		request_otp_limit: DF.Int
+		request_otp_window_seconds: DF.Int
+		use_json: DF.Check
+		use_post: DF.Check
+		verify_otp_limit: DF.Int
+		verify_otp_window_seconds: DF.Int
+	# end: auto-generated types
+
+	def validate(self):
+		if self.enable_rate_limit:
+			for field in (
+				"request_otp_limit",
+				"verify_otp_limit",
+				"request_otp_window_seconds",
+				"verify_otp_window_seconds",
+			):
+				if cint(self.get(field)) < 1:
+					frappe.throw(f"{self.meta.get_label(field)} must be greater than 0")
+
+		if cint(self.log_retention_days) < 1:
+			frappe.throw("Log Retention Days must be greater than 0")

@@ -1,0 +1,94 @@
+{
+ "actions": [],
+ "creation": "2026-08-21 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "mobile_no",
+  "action",
+  "status",
+  "ip_address",
+  "rate_limit_section",
+  "rate_limit_basis",
+  "rate_limit_limit",
+  "rate_limit_window_seconds",
+  "detail"
+ ],
+ "fields": [
+  {
+   "fieldname": "mobile_no",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Mobile No",
+   "options": "Phone"
+  },
+  {
+   "fieldname": "action",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Action",
+   "options": "Request OTP\nVerify OTP"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Sent\nNot Registered\nInvalid Format\nRate Limited\nResend Cooldown\nVerified\nInvalid OTP\nToo Many Attempts"
+  },
+  {
+   "fieldname": "ip_address",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "IP Address"
+  },
+  {
+   "fieldname": "rate_limit_section",
+   "fieldtype": "Section Break",
+   "label": "Rate Limit Context"
+  },
+  {
+   "fieldname": "rate_limit_basis",
+   "fieldtype": "Select",
+   "label": "Rate Limit Basis",
+   "options": "\nIP Address\nMobile Number"
+  },
+  {
+   "fieldname": "rate_limit_limit",
+   "fieldtype": "Int",
+   "label": "Rate Limit"
+  },
+  {
+   "fieldname": "rate_limit_window_seconds",
+   "fieldtype": "Int",
+   "label": "Rate Limit Window (seconds)"
+  },
+  {
+   "fieldname": "detail",
+   "fieldtype": "Small Text",
+   "label": "Detail"
+  }
+ ],
+ "icon": "fa fa-list-alt",
+ "idx": 1,
+ "links": [],
+ "modified": "2026-08-21 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "WhatsApp OTP Login",
+ "name": "WhatsApp OTP Log",
+ "naming_rule": "Random",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "read": 1,
+   "role": "System Manager"
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0
+}
