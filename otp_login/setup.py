@@ -149,7 +149,10 @@ def _check_http_self_test(gateway_configured: bool):
 
 	expected = "If this number is registered, an OTP has been sent."
 	try:
-		message = resp.json().get("message")
+		# frappe.whitelist responses wrap the return value under "message";
+		# request_otp's own return is itself {"message": "..."}, so the real
+		# string is nested two levels deep: {"message": {"message": "..."}}.
+		message = resp.json().get("message", {}).get("message")
 	except Exception:
 		message = None
 
