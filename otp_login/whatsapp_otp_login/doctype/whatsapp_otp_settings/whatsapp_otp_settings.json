@@ -31,12 +31,11 @@
  ],
  "fields": [
   {
-   "description": "The endpoint that sends the WhatsApp OTP message",
+   "description": "The endpoint that sends the WhatsApp OTP message. Left blank right after install -- otp_login's own diagnostics (and runtime code) treat this as an expected, not-yet-configured state, not an error.",
    "fieldname": "gateway_url",
    "fieldtype": "Small Text",
    "in_list_view": 1,
-   "label": "Gateway URL",
-   "reqd": 1
+   "label": "Gateway URL"
   },
   {
    "fieldname": "static_parameters_section",
