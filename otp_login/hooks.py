@@ -85,8 +85,7 @@ app_license = "mit"
 # Installation
 # ------------
 
-# before_install = "otp_login.install.before_install"
-# after_install = "otp_login.install.after_install"
+after_install = "otp_login.setup.after_install"
 
 # Uninstallation
 # ------------

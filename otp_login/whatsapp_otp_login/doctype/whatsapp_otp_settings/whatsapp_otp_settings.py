@@ -1,9 +1,13 @@
 # Copyright (c) 2026, Origen Systems and contributors
 # For license information, please see license.txt
 
+import re
+
 import frappe
 from frappe.model.document import Document
 from frappe.utils import cint
+
+COUNTRY_CODE_RE = re.compile(r"^\d{1,4}$")
 
 
 class WhatsAppOTPSettings(Document):
@@ -18,15 +22,21 @@ class WhatsAppOTPSettings(Document):
 			WhatsAppOTPParameter,
 		)
 
+		country_code: DF.Data
 		enable_rate_limit: DF.Check
 		gateway_url: DF.SmallText
 		log_retention_days: DF.Int
+		max_verify_attempts: DF.Int
+		otp_length: DF.Int
+		otp_ttl_seconds: DF.Int
 		parameters: DF.Table[WhatsAppOTPParameter]
 		rate_limit_basis: DF.Literal["IP Address", "Mobile Number"]
 		request_otp_limit: DF.Int
 		request_otp_window_seconds: DF.Int
+		resend_cooldown_seconds: DF.Int
 		use_json: DF.Check
 		use_post: DF.Check
+		user_identifier_field: DF.Literal["mobile_no", "phone"]
 		verify_otp_limit: DF.Int
 		verify_otp_window_seconds: DF.Int
 	# end: auto-generated types
@@ -44,3 +54,13 @@ class WhatsAppOTPSettings(Document):
 
 		if cint(self.log_retention_days) < 1:
 			frappe.throw("Log Retention Days must be greater than 0")
+
+		if cint(self.otp_length) < 4 or cint(self.otp_length) > 10:
+			frappe.throw("OTP Length must be between 4 and 10")
+
+		for field in ("otp_ttl_seconds", "resend_cooldown_seconds", "max_verify_attempts"):
+			if cint(self.get(field)) < 1:
+				frappe.throw(f"{self.meta.get_label(field)} must be greater than 0")
+
+		if not COUNTRY_CODE_RE.match(self.country_code or ""):
+			frappe.throw("Country Code must be 1-4 digits, no '+' or spaces")

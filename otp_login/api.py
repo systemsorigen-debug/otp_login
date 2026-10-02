@@ -13,15 +13,16 @@ from frappe.utils import add_to_date, cint, now_datetime
 from otp_login.utils import find_user_by_mobile, normalize_mobile_no
 from otp_login.whatsapp import send_whatsapp_otp
 
-OTP_TTL_SECONDS = 300
-RESEND_COOLDOWN_SECONDS = 60
-MAX_VERIFY_ATTEMPTS = 5
-
 MOBILE_RE = re.compile(r"^\d{10}$")
 
 # Always-on abuse ceiling, independent of WhatsApp OTP Settings -- protects
 # a public, guest-callable endpoint even if the configurable limit below is
 # accidentally (or deliberately) turned off. IP-based only, fixed window.
+# Deliberately NOT a Settings field: its entire point is being a ceiling a
+# misconfigured or compromised admin session can never weaken via the UI.
+# Enforced structurally in _enforce_configurable_rate_limit() below via
+# min(configured_limit, HARD_LIMIT_*) rather than just by convention -- do
+# not "fix" this into a Settings field.
 HARD_LIMIT_REQUEST_OTP = 100
 HARD_LIMIT_VERIFY_OTP = 200
 HARD_LIMIT_WINDOW_SECONDS = 60 * 60
@@ -76,10 +77,15 @@ def _enforce_configurable_rate_limit(action: str, normalized_mobile: str, settin
 	if not settings.enable_rate_limit:
 		return {}
 
+	hard_limit = HARD_LIMIT_REQUEST_OTP if action == "request_otp" else HARD_LIMIT_VERIFY_OTP
 	if action == "request_otp":
 		limit, seconds = cint(settings.request_otp_limit), cint(settings.request_otp_window_seconds)
 	else:
 		limit, seconds = cint(settings.verify_otp_limit), cint(settings.verify_otp_window_seconds)
+	# Configuration can only ever tighten the hard safety ceiling, never loosen
+	# it -- expressed structurally here, not just left to the hard-limit check
+	# that also independently runs beforehand.
+	limit = min(limit, hard_limit)
 
 	use_mobile_basis = settings.rate_limit_basis == "Mobile Number" and bool(normalized_mobile)
 	identity = normalized_mobile if use_mobile_basis else frappe.local.request_ip
@@ -142,10 +148,11 @@ def request_otp(mobile_no: str):
 			_log_event(normalized, "Request OTP", "Resend Cooldown", **rl_meta)
 			frappe.throw(_("Please wait before requesting another OTP."))
 
-	rows = find_user_by_mobile(normalized)
+	rows = find_user_by_mobile(normalized, settings.user_identifier_field)
 	if rows:
 		user = rows[0][0]
-		otp = f"{secrets.randbelow(1_000_000):06d}"
+		otp_length = cint(settings.otp_length)
+		otp = f"{secrets.randbelow(10**otp_length):0{otp_length}d}"
 
 		if frappe.conf.get("developer_mode"):
 			frappe.logger().debug(f"[otp_login] OTP for {normalized}: {otp}")
@@ -154,11 +161,11 @@ def request_otp(mobile_no: str):
 			"otp_hash": _hash_otp(otp),
 			"attempts": 0,
 			"user": user,
-			"resend_after": str(add_to_date(now_datetime(), seconds=RESEND_COOLDOWN_SECONDS)),
+			"resend_after": str(add_to_date(now_datetime(), seconds=cint(settings.resend_cooldown_seconds))),
 		}
-		frappe.cache().set_value(key, json.dumps(session), expires_in_sec=OTP_TTL_SECONDS)
+		frappe.cache().set_value(key, json.dumps(session), expires_in_sec=cint(settings.otp_ttl_seconds))
 		# WhatsApp gateway expects the number with country code, no "+" (e.g. 919582245232)
-		send_whatsapp_otp(f"91{normalized}", otp)
+		send_whatsapp_otp(f"{settings.country_code}{normalized}", otp)
 		_log_event(normalized, "Request OTP", "Sent", **rl_meta)
 	else:
 		_log_event(normalized, "Request OTP", "Not Registered", **rl_meta)
@@ -187,14 +194,14 @@ def verify_otp(mobile_no: str, otp: str):
 		frappe.throw(_("Invalid or expired OTP"), frappe.AuthenticationError)
 
 	session = json.loads(raw)
-	if cint(session["attempts"]) >= MAX_VERIFY_ATTEMPTS:
+	if cint(session["attempts"]) >= cint(settings.max_verify_attempts):
 		frappe.cache().delete_value(key)
 		_log_event(normalized, "Verify OTP", "Too Many Attempts", **rl_meta)
 		frappe.throw(_("Too many attempts. Please request a new OTP."))
 
 	if not secrets.compare_digest(session["otp_hash"], _hash_otp(otp)):
 		session["attempts"] = cint(session["attempts"]) + 1
-		frappe.cache().set_value(key, json.dumps(session), expires_in_sec=OTP_TTL_SECONDS)
+		frappe.cache().set_value(key, json.dumps(session), expires_in_sec=cint(settings.otp_ttl_seconds))
 		_log_event(normalized, "Verify OTP", "Invalid OTP", **rl_meta)
 		frappe.throw(_("Invalid or expired OTP"), frappe.AuthenticationError)
 

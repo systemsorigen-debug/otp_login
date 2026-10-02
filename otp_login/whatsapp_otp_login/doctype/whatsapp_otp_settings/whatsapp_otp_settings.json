@@ -18,7 +18,16 @@
   "request_otp_window_seconds",
   "verify_otp_limit",
   "verify_otp_window_seconds",
-  "log_retention_days"
+  "log_retention_days",
+  "otp_behaviour_section",
+  "country_code",
+  "otp_behaviour_column_break",
+  "otp_length",
+  "otp_ttl_seconds",
+  "resend_cooldown_seconds",
+  "max_verify_attempts",
+  "user_lookup_section",
+  "user_identifier_field"
  ],
  "fields": [
   {
@@ -113,6 +122,63 @@
    "fieldname": "log_retention_days",
    "fieldtype": "Int",
    "label": "Log Retention Days"
+  },
+  {
+   "fieldname": "otp_behaviour_section",
+   "fieldtype": "Section Break",
+   "label": "OTP Behaviour"
+  },
+  {
+   "default": "91",
+   "description": "Prefixed to the normalized 10-digit number before sending to the WhatsApp gateway, e.g. 91 → 919582245232. Digits only, no \"+\", 1-4 digits.",
+   "fieldname": "country_code",
+   "fieldtype": "Data",
+   "label": "Country Code"
+  },
+  {
+   "fieldname": "otp_behaviour_column_break",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "6",
+   "description": "Number of digits in each generated OTP (4-10). Changing this does not affect an OTP already in flight.",
+   "fieldname": "otp_length",
+   "fieldtype": "Int",
+   "label": "OTP Length"
+  },
+  {
+   "default": "300",
+   "description": "How long a generated OTP stays valid, in seconds.",
+   "fieldname": "otp_ttl_seconds",
+   "fieldtype": "Int",
+   "label": "OTP Validity (seconds)"
+  },
+  {
+   "default": "60",
+   "description": "Minimum seconds between two OTP requests for the same mobile number.",
+   "fieldname": "resend_cooldown_seconds",
+   "fieldtype": "Int",
+   "label": "Resend Cooldown (seconds)"
+  },
+  {
+   "default": "5",
+   "description": "Maximum wrong attempts allowed per OTP session before it is invalidated.",
+   "fieldname": "max_verify_attempts",
+   "fieldtype": "Int",
+   "label": "Max Verify Attempts"
+  },
+  {
+   "fieldname": "user_lookup_section",
+   "fieldtype": "Section Break",
+   "label": "User Lookup"
+  },
+  {
+   "default": "mobile_no",
+   "description": "Which field on the User doctype identifies a user by phone number.",
+   "fieldname": "user_identifier_field",
+   "fieldtype": "Select",
+   "label": "User Identifier Field",
+   "options": "mobile_no\nphone"
   }
  ],
  "icon": "fa fa-whatsapp",

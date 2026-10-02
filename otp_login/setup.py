@@ -1,0 +1,291 @@
+# Copyright (c) 2026, Origen Systems and contributors
+# For license information, please see license.txt
+
+"""Install-time initialization and post-install diagnostics for otp_login.
+
+IMPORTANT: diagnostics in this module are invoked via `bench execute`
+(`bench --site <site> execute otp_login.setup.run_diagnostics`), never via
+`bench console`. Piping multi-line code through the IPython console has
+previously silently skipped loop bodies on another app in this project and
+produced a false "pass" -- `bench execute` runs the function directly with no
+such risk.
+"""
+
+import sys
+
+import frappe
+
+#: A documented, reserved test value. Never issue this to a real user.
+#: Used only to prove the live HTTP self-test exercises the "unregistered
+#: number" code path without ever touching a real account -- its absence
+#: from both supported identifier fields is verified at runtime (never
+#: assumed) before it's used in a request.
+DIAG_TEST_MOBILE_NO = "9999999999"
+
+#: RFC 5737 TEST-NET-3 addresses -- reserved for documentation/testing,
+#: never real routable client IPs. Used only to probe whether this
+#: deployment's request-IP resolution trusts a caller-supplied
+#: X-Forwarded-For header from the public path.
+_SPOOF_IP_A = "203.0.113.5"
+_SPOOF_IP_B = "203.0.113.9"
+
+
+def _check(name, status, category, detail):
+	return {"name": name, "status": status, "category": category, "detail": detail}
+
+
+def _check_doctypes_exist():
+	missing = [
+		dt
+		for dt in ("WhatsApp OTP Settings", "WhatsApp OTP Log", "WhatsApp OTP Parameter")
+		if not frappe.db.table_exists(dt)
+	]
+	if missing:
+		return _check("doctypes_exist", "FAIL", "APP", f"Missing table(s) for: {', '.join(missing)}")
+	return _check("doctypes_exist", "PASS", "APP", "All three doctypes/tables exist")
+
+
+def _check_gateway_configured():
+	settings = frappe.get_cached_doc("WhatsApp OTP Settings")
+	if settings.gateway_url:
+		return _check("gateway_configured", "PASS", "CONFIG", "Gateway URL is set")
+	return _check(
+		"gateway_configured",
+		"FAIL",
+		"CONFIG",
+		"Gateway URL is blank -- normal right after a fresh install, "
+		"set it in WhatsApp OTP Settings before OTPs can send",
+	)
+
+
+def _check_redis():
+	probe_key = "otp_login:diag:ping"
+	try:
+		frappe.cache().set_value(probe_key, "pong", expires_in_sec=10)
+		value = frappe.cache().get_value(probe_key)
+	except Exception as e:
+		return _check("redis_roundtrip", "FAIL", "INFRA", f"Redis error: {e}")
+	if value == "pong":
+		return _check("redis_roundtrip", "PASS", "INFRA", "Redis set/get round-trip succeeded")
+	return _check("redis_roundtrip", "FAIL", "INFRA", f"Redis round-trip returned unexpected value: {value!r}")
+
+
+def _check_scheduler():
+	from frappe.utils.scheduler import is_scheduler_inactive
+
+	if is_scheduler_inactive():
+		return _check(
+			"scheduler_active", "FAIL", "INFRA", "Scheduler is inactive -- daily log cleanup will not run"
+		)
+	return _check("scheduler_active", "PASS", "INFRA", "Scheduler is active")
+
+
+def _check_app_registered():
+	if "otp_login" not in frappe.get_installed_apps():
+		return _check("app_registered", "FAIL", "APP", "otp_login is not in the site's installed-apps list")
+	daily_jobs = frappe.get_hooks("scheduler_events").get("daily", [])
+	if "otp_login.otp_log.delete_old_logs" not in daily_jobs:
+		return _check(
+			"app_registered",
+			"FAIL",
+			"APP",
+			"otp_login installed, but its daily cleanup job is not registered in scheduler_events",
+		)
+	return _check("app_registered", "PASS", "APP", "App and its scheduled job are registered")
+
+
+def _reserved_test_number_is_safe():
+	"""True only if DIAG_TEST_MOBILE_NO is not a real, registered identity on
+	either supported identifier field -- checked live, never assumed."""
+	for field in ("mobile_no", "phone"):
+		hit = frappe.db.sql(
+			f"""
+			select name from tabUser
+			where enabled = 1
+			  and right(
+				replace(replace(replace(replace({field}, ' ', ''), '-', ''), '(', ''), ')', ''),
+				10
+			  ) = %s
+			limit 1
+			""",
+			(DIAG_TEST_MOBILE_NO,),
+		)
+		if hit:
+			return False
+	return True
+
+
+def _check_http_self_test(gateway_configured: bool):
+	if not gateway_configured:
+		return _check(
+			"http_self_test", "NOT_RUN", "INTEGRATION", "Skipped -- gateway is not configured yet"
+		)
+
+	if not _reserved_test_number_is_safe():
+		return _check(
+			"http_self_test",
+			"BLOCKED",
+			"INTEGRATION",
+			f"Cannot safely run: the reserved test number {DIAG_TEST_MOBILE_NO} is registered "
+			"to a real User on this site. Choose a different reserved value for this deployment.",
+		)
+
+	import requests
+
+	url = frappe.utils.get_url("/api/method/otp_login.api.request_otp")
+	try:
+		resp = requests.post(url, data={"mobile_no": DIAG_TEST_MOBILE_NO}, timeout=15)
+	except Exception as e:
+		return _check("http_self_test", "BLOCKED", "INTEGRATION", f"Request to {url} failed: {e}")
+
+	expected = "If this number is registered, an OTP has been sent."
+	try:
+		message = resp.json().get("message")
+	except Exception:
+		message = None
+
+	if resp.status_code == 200 and message == expected:
+		return _check(
+			"http_self_test",
+			"PASS",
+			"INTEGRATION",
+			"Live request_otp call via the real public URL returned the expected generic response",
+		)
+	return _check(
+		"http_self_test",
+		"FAIL",
+		"INTEGRATION",
+		f"Expected HTTP 200 with the generic message, got HTTP {resp.status_code}, message={message!r}",
+	)
+
+
+def _check_reverse_proxy_trust(gateway_configured: bool):
+	if not gateway_configured:
+		return _check(
+			"reverse_proxy_trust", "NOT_RUN", "INTEGRATION", "Skipped -- gateway is not configured yet"
+		)
+
+	import requests
+
+	url = frappe.utils.get_url("/api/method/otp_login.setup.request_ip_probe")
+	seen = {}
+	for label, spoof in (("A", _SPOOF_IP_A), ("B", _SPOOF_IP_B)):
+		try:
+			resp = requests.get(url, headers={"X-Forwarded-For": spoof}, timeout=15)
+			seen[label] = resp.json().get("message", {}).get("request_ip")
+		except Exception as e:
+			return _check("reverse_proxy_trust", "BLOCKED", "INTEGRATION", f"Probe request failed: {e}")
+
+	# This check calls the site's real PUBLIC url -- the same vantage point
+	# any external caller has. It can only prove the untrusted-rejection half
+	# of the trust boundary (a spoofed header from the public path must NOT
+	# be honored); it cannot prove the positive "a real trusted hop IS
+	# honored" half, since proving that requires running this probe from
+	# inside the actual trusted reverse-proxy hop, not from the public
+	# internet path. Scope stated explicitly rather than overclaimed.
+	if seen.get("A") == _SPOOF_IP_A or seen.get("B") == _SPOOF_IP_B:
+		return _check(
+			"reverse_proxy_trust",
+			"FAIL",
+			"INTEGRATION",
+			f"This deployment honors a caller-supplied X-Forwarded-For from the public path "
+			f"(saw {seen}) -- IP-based rate limiting is spoofable from the internet. Fix the "
+			f"reverse proxy's trusted-hop configuration.",
+		)
+	if seen.get("A") == seen.get("B") and seen.get("A") is not None:
+		return _check(
+			"reverse_proxy_trust",
+			"PASS",
+			"INTEGRATION",
+			f"Public-path X-Forwarded-For is correctly ignored (resolved IP stayed {seen['A']} "
+			f"regardless of the spoofed header). NOTE: this only proves the untrusted-rejection "
+			f"half of the trust boundary -- confirm separately, from inside the real reverse-proxy "
+			f"hop, that genuine client IPs are still captured correctly there.",
+		)
+	return _check(
+		"reverse_proxy_trust", "BLOCKED", "INTEGRATION", f"Inconclusive probe results: {seen}"
+	)
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def request_ip_probe():
+	"""Diagnostic-only: reports what IP this request resolved to. Harmless to
+	expose publicly -- it reflects back only the caller's own resolved
+	address, the same property many public "what's my IP" services expose."""
+	return {"request_ip": frappe.local.request_ip}
+
+
+def run_diagnostics(light: bool = False, quiet: bool = False) -> dict:
+	checks = [
+		_check_doctypes_exist(),
+		_check_app_registered(),
+	]
+	if not light:
+		gateway_check = _check_gateway_configured()
+		checks += [
+			gateway_check,
+			_check_redis(),
+			_check_scheduler(),
+			_check_http_self_test(gateway_check["status"] == "PASS"),
+			_check_reverse_proxy_trust(gateway_check["status"] == "PASS"),
+		]
+
+	# Exit-code / summary rule: non-zero iff APP or INFRA contains a FAIL, or
+	# INTEGRATION contains a FAIL while CONFIG is PASS (gateway configured,
+	# so the integration failure is real). CONFIG's own FAIL never counts --
+	# an unconfigured gateway on a fresh install is expected, not a failure.
+	config_pass = any(c["category"] == "CONFIG" and c["status"] == "PASS" for c in checks)
+	ok = not any(
+		(c["category"] in ("APP", "INFRA") and c["status"] == "FAIL")
+		or (c["category"] == "INTEGRATION" and c["status"] == "FAIL" and config_pass)
+		for c in checks
+	)
+
+	if not quiet:
+		for c in checks:
+			print(f"{c['status']:7} [{c['category']:11}] {c['name']}: {c['detail']}")
+		print(f"\nOverall: {'OK' if ok else 'FAIL'}")
+
+	return {"ok": ok, "checks": checks}
+
+
+@frappe.whitelist()
+def run_diagnostics_api():
+	if "System Manager" not in frappe.get_roles():
+		frappe.throw("Not permitted", frappe.PermissionError)
+	return run_diagnostics(light=False, quiet=True)
+
+
+def run_diagnostics_cli():
+	"""`bench --site <site> execute otp_login.setup.run_diagnostics_cli` --
+	same checks as run_diagnostics(), but exits non-zero on failure for use
+	in install.sh and CI."""
+	result = run_diagnostics(light=False, quiet=False)
+	sys.exit(0 if result["ok"] else 1)
+
+
+def after_install():
+	"""Runs once, right after `bench install-app otp_login`. Deliberately
+	small, deterministic, and fast -- touches only the APP category (does
+	the Settings singleton exist, is the app registered) and never Redis/
+	scheduler/HTTP, since the site may not be fully up and serving requests
+	yet at this point in the install."""
+	# frappe.get_single() returns the JSON-declared defaults in memory for any
+	# field never before saved to tabSingles. Only save here if nothing has
+	# ever been persisted for this doctype yet -- checked directly against
+	# the real tabSingles table, not inferred from field values -- so a
+	# second accidental call (or a future hooks change that calls this twice)
+	# can never overwrite something an operator already configured.
+	if not frappe.db.exists("Singles", {"doctype": "WhatsApp OTP Settings"}):
+		settings = frappe.get_single("WhatsApp OTP Settings")
+		settings.save(ignore_permissions=True)
+	else:
+		settings = frappe.get_single("WhatsApp OTP Settings")
+
+	run_diagnostics(light=True, quiet=False)
+
+	if not settings.gateway_url:
+		print(
+			"\n[otp_login] Installed. Next step: set 'Gateway URL' in WhatsApp OTP Settings "
+			"before OTPs can send.\n"
+		)
