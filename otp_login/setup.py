@@ -35,14 +35,19 @@ def _check(name, status, category, detail):
 
 
 def _check_doctypes_exist():
-	missing = [
-		dt
-		for dt in ("WhatsApp OTP Settings", "WhatsApp OTP Log", "WhatsApp OTP Parameter")
-		if not frappe.db.table_exists(dt)
-	]
+	# "WhatsApp OTP Settings" is a Single -- it never gets its own table (data
+	# lives in the shared tabSingles table), so table_exists() would always
+	# report it missing. Check Single-ness via the DocType metadata row
+	# instead; the two real tables still use table_exists().
+	missing = []
+	if not frappe.db.exists("DocType", "WhatsApp OTP Settings"):
+		missing.append("WhatsApp OTP Settings")
+	for dt in ("WhatsApp OTP Log", "WhatsApp OTP Parameter"):
+		if not frappe.db.table_exists(dt):
+			missing.append(dt)
 	if missing:
-		return _check("doctypes_exist", "FAIL", "APP", f"Missing table(s) for: {', '.join(missing)}")
-	return _check("doctypes_exist", "PASS", "APP", "All three doctypes/tables exist")
+		return _check("doctypes_exist", "FAIL", "APP", f"Missing: {', '.join(missing)}")
+	return _check("doctypes_exist", "PASS", "APP", "All three doctypes exist")
 
 
 def _check_gateway_configured():
@@ -75,7 +80,11 @@ def _check_scheduler():
 
 	if is_scheduler_inactive():
 		return _check(
-			"scheduler_active", "FAIL", "INFRA", "Scheduler is inactive -- daily log cleanup will not run"
+			"scheduler_active",
+			"FAIL",
+			"INFRA",
+			"Scheduler is inactive -- daily log cleanup will not run. "
+			"Fresh sites have this off by default: bench --site <site> enable-scheduler",
 		)
 	return _check("scheduler_active", "PASS", "INFRA", "Scheduler is active")
 
