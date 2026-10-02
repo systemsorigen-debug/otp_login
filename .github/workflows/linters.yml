@@ -1,0 +1,36 @@
+name: Frappe Linter
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linters:
+    name: Pre-commit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pre-commit
+        run: pip install pre-commit
+
+      - name: Compute changed files
+        run: |
+          git diff --name-only origin/${{ github.base_ref }}... > changed_files.txt
+          cat changed_files.txt
+
+      - name: Cache pre-commit
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
+
+      - name: Run pre-commit on changed files only
+        run: |
+          [ -s changed_files.txt ] && pre-commit run --files $(cat changed_files.txt) || echo "No files changed"

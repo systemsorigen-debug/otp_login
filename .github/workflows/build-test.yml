@@ -1,0 +1,51 @@
+name: Bench Build Test
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  Bench-Build-Test:
+    runs-on: ubuntu-latest
+    container:
+      image: docker.io/frappe/bench:latest
+      options: --user root
+
+    services:
+      mariadb:
+        image: mariadb:10.6
+        env:
+          MARIADB_ROOT_PASSWORD: root
+        ports:
+          - 3306:3306
+      redis:
+        image: redis:6.2-alpine
+        ports:
+          - 6379:6379
+
+    steps:
+      - name: Setup env
+        run: |
+          echo "HOME=/home/frappe" >> "$GITHUB_ENV"
+          echo "PATH=/home/frappe/.local/bin:$PATH" >> "$GITHUB_ENV"
+
+      - name: New bench
+        run: |
+          su frappe -c "cd /home/frappe && bench init frappe-bench --skip-redis-config-generation --no-procfile --skip-assets --frappe-branch version-16"
+
+      - name: Get this PR's branch of otp_login (private repo)
+        run: |
+          cd /home/frappe/frappe-bench
+          su frappe -c "cd /home/frappe/frappe-bench && git -c http.extraHeader='AUTHORIZATION: bearer ${{ secrets.OTP_LOGIN_CI_TOKEN }}' get-app otp_login https://github.com/${{ github.repository }} --branch ${{ github.head_ref }}" || \
+          su frappe -c "cd /home/frappe/frappe-bench && git -c http.extraHeader='AUTHORIZATION: bearer ${{ secrets.OTP_LOGIN_CI_TOKEN }}' get-app otp_login https://github.com/${{ github.repository }} --branch version-16"
+
+      - name: New site + install
+        run: |
+          cd /home/frappe/frappe-bench
+          su frappe -c "cd /home/frappe/frappe-bench && bench new-site test.localhost --mariadb-root-password root --admin-password admin --no-mariadb-socket --db-host 127.0.0.1"
+          su frappe -c "cd /home/frappe/frappe-bench && bench --site test.localhost install-app otp_login"
+
+      - name: Run diagnostics as a real smoke test (not just import-success)
+        run: |
+          cd /home/frappe/frappe-bench
+          su frappe -c "cd /home/frappe/frappe-bench && bench --site test.localhost execute otp_login.setup.run_diagnostics_cli"
