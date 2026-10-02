@@ -73,12 +73,15 @@ the app itself is broken.
 
 ## 4. Uninstall
 
-`bench --site <site-name> remove-app otp_login` — **verify against this exact statement before
-relying on it**: this repo's intent is that uninstalling preserves `WhatsApp OTP Log` history and
-the `WhatsApp OTP Settings` row (operational/audit data, not installation artifacts) while
-removing the app's schema/code registration. Confirm this is still true for the Frappe version in
-use (see the Verification plan in the implementation record for how this was checked) before
-assuming it unconditionally.
+`bench --site <site-name> uninstall-app otp_login` — **verified live against Frappe's `version-16`
+branch**: uninstall drops the `WhatsApp OTP Log` and `WhatsApp OTP Settings` tables
+**unconditionally**; there's no core option to keep an app's own tables on uninstall. Since that
+data is operational/audit history rather than an installation artifact, a `before_uninstall` hook
+exports it to a JSON file in the site's `private/files/` directory
+(`otp_login_uninstall_backup_<timestamp>.json`) before the tables are dropped — printed to the
+console during uninstall. The gateway `parameters` rows are deliberately **excluded** from that
+export (they can hold an auth header value as a literal string, per the Configuration section
+above) — re-enter those by hand if you reinstall.
 
 ## Troubleshooting
 

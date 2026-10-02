@@ -11,9 +11,11 @@ produced a false "pass" -- `bench execute` runs the function directly with no
 such risk.
 """
 
+import json
 import sys
 
 import frappe
+from frappe.utils import now_datetime
 
 #: A documented, reserved test value. Never issue this to a real user.
 #: Used only to prove the live HTTP self-test exercises the "unregistered
@@ -274,6 +276,43 @@ def run_diagnostics_cli():
 	in install.sh and CI."""
 	result = run_diagnostics(light=False, quiet=False)
 	sys.exit(0 if result["ok"] else 1)
+
+
+def before_uninstall():
+	"""Verified live (not assumed) that `bench uninstall-app` on this Frappe
+	version drops the WhatsApp OTP Log and WhatsApp OTP Settings tables
+	unconditionally -- there is no core mechanism to make uninstall skip a
+	doctype's own app's tables. Since that data is operational/audit history,
+	not an installation artifact, export it to a JSON file in the site's
+	private files before the tables are dropped, so an operator who later
+	regrets uninstalling (or re-installs) isn't left with nothing.
+	"""
+	settings = frappe.get_single("WhatsApp OTP Settings").as_dict()
+	# Never export the gateway-call parameters -- they often carry secrets
+	# (e.g. an Authorization header value stored as a literal parameter row,
+	# per the app's own documented pattern for provider auth).
+	settings.pop("parameters", None)
+
+	logs = frappe.get_all(
+		"WhatsApp OTP Log",
+		fields=["mobile_no", "action", "status", "ip_address", "detail", "creation"],
+		limit_page_length=0,
+	)
+
+	backup = {
+		"exported_at": str(now_datetime()),
+		"note": "otp_login uninstall backup -- settings.parameters deliberately excluded (may hold secrets)",
+		"settings": settings,
+		"logs": logs,
+	}
+
+	filename = f"otp_login_uninstall_backup_{now_datetime().strftime('%Y%m%d_%H%M%S')}.json"
+	path = frappe.utils.get_site_path("private", "files", filename)
+	with open(path, "w") as f:
+		json.dump(backup, f, indent=2, default=str)
+
+	print(f"\n[otp_login] Uninstalling. {len(logs)} log row(s) and the Settings row "
+		f"(excluding gateway parameters) were exported to:\n  {path}\n")
 
 
 def after_install():

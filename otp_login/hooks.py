@@ -90,6 +90,11 @@ after_install = "otp_login.setup.after_install"
 # Uninstallation
 # ------------
 
+before_uninstall = "otp_login.setup.before_uninstall"
+
+# Uninstallation
+# ------------
+
 # before_uninstall = "otp_login.uninstall.before_uninstall"
 # after_uninstall = "otp_login.uninstall.after_uninstall"
 
