@@ -3,17 +3,15 @@
 
 import hashlib
 import json
-import re
 import secrets
 
 import frappe
 from frappe import _
 from frappe.utils import add_to_date, cint, now_datetime
 
-from otp_login.utils import find_user_by_mobile, normalize_mobile_no
+from otp_login.email import send_email_otp
+from otp_login.utils import classify_identifier, find_user_by_identifier
 from otp_login.whatsapp import send_whatsapp_otp
-
-MOBILE_RE = re.compile(r"^\d{10}$")
 
 # Always-on abuse ceiling, independent of WhatsApp OTP Settings -- protects
 # a public, guest-callable endpoint even if the configurable limit below is
@@ -34,8 +32,8 @@ HARD_LIMIT_WINDOW_SECONDS = 60 * 60
 ACTION_LABELS = {"request_otp": "Request OTP", "verify_otp": "Verify OTP"}
 
 
-def _cache_key(normalized_mobile):
-	return f"whatsapp_otp:{normalized_mobile}"
+def _cache_key(kind: str, normalized: str) -> str:
+	return f"otp_login:{kind}:{normalized}"
 
 
 def _hash_otp(otp: str) -> str:
@@ -55,12 +53,12 @@ def _bump_and_check(cache_key: str, limit: int, seconds: int) -> int:
 	return value
 
 
-def _enforce_hard_safety_limit(action: str, normalized_mobile: str = ""):
+def _enforce_hard_safety_limit(action: str, normalized: str = ""):
 	limit = HARD_LIMIT_REQUEST_OTP if action == "request_otp" else HARD_LIMIT_VERIFY_OTP
 	cache_key = frappe.cache.make_key(f"otp_hardlimit:{action}:{frappe.local.request_ip}")
 	if _bump_and_check(cache_key, limit, HARD_LIMIT_WINDOW_SECONDS) > limit:
 		_log_event(
-			normalized_mobile,
+			normalized,
 			ACTION_LABELS[action],
 			"Rate Limited",
 			detail="hard safety ceiling",
@@ -71,7 +69,7 @@ def _enforce_hard_safety_limit(action: str, normalized_mobile: str = ""):
 		frappe.throw(_("Too many requests. Please try again later."), frappe.RateLimitExceededError)
 
 
-def _enforce_configurable_rate_limit(action: str, normalized_mobile: str, settings) -> dict:
+def _enforce_configurable_rate_limit(action: str, normalized: str, settings) -> dict:
 	"""Returns the effective {basis, limit, window} for logging, whether or not
 	a limit was actually applied (empty dict if rate limiting is disabled)."""
 	if not settings.enable_rate_limit:
@@ -87,15 +85,19 @@ def _enforce_configurable_rate_limit(action: str, normalized_mobile: str, settin
 	# that also independently runs beforehand.
 	limit = min(limit, hard_limit)
 
-	use_mobile_basis = settings.rate_limit_basis == "Mobile Number" and bool(normalized_mobile)
-	identity = normalized_mobile if use_mobile_basis else frappe.local.request_ip
-	basis = "Mobile Number" if use_mobile_basis else "IP Address"
+	# "Mobile Number" is the option's stored label from before email support
+	# existed; its behavior now covers whatever the caller actually typed
+	# (phone or email) -- renaming the stored Select value would need a data
+	# migration for no behavioral gain, so the label stays, the meaning widens.
+	use_identity_basis = settings.rate_limit_basis == "Mobile Number" and bool(normalized)
+	identity = normalized if use_identity_basis else frappe.local.request_ip
+	basis = settings.rate_limit_basis if use_identity_basis else "IP Address"
 
 	cache_key = frappe.cache.make_key(f"otp_rl:{action}:{identity}")
 	meta = {"rate_limit_basis": basis, "rate_limit_limit": limit, "rate_limit_window_seconds": seconds}
 
 	if _bump_and_check(cache_key, limit, seconds) > limit:
-		_log_event(normalized_mobile, ACTION_LABELS[action], "Rate Limited", **meta)
+		_log_event(normalized, ACTION_LABELS[action], "Rate Limited", **meta)
 		frappe.throw(
 			_("You hit the rate limit because of too many requests. Please try after sometime."),
 			frappe.RateLimitExceededError,
@@ -105,9 +107,10 @@ def _enforce_configurable_rate_limit(action: str, normalized_mobile: str, settin
 
 
 def _log_event(
-	mobile_no,
+	identifier,
 	action,
 	status,
+	channels_sent=None,
 	detail=None,
 	rate_limit_basis=None,
 	rate_limit_limit=None,
@@ -116,10 +119,11 @@ def _log_event(
 	frappe.enqueue(
 		method="otp_login.otp_log.log_otp_event",
 		queue="short",
-		mobile_no=mobile_no,
+		mobile_no=identifier,
 		action=action,
 		status=status,
 		ip_address=frappe.local.request_ip,
+		channels_sent=channels_sent,
 		detail=detail,
 		rate_limit_basis=rate_limit_basis,
 		rate_limit_limit=rate_limit_limit,
@@ -128,19 +132,31 @@ def _log_event(
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
-def request_otp(mobile_no: str):
-	normalized = normalize_mobile_no(mobile_no)
+def request_otp(identifier: str = None, mobile_no: str = None, email: str = None):
+	"""One endpoint for both channels. `identifier` may be a phone number or
+	an email address -- `mobile_no`/`email` are kept as accepted aliases so
+	existing callers that pass either name explicitly keep working unchanged
+	(confirmed live: a real caller already sends `email=` against this
+	endpoint, so this isn't a hypothetical alias). Resolves to a real User
+	first, then sends the same OTP on every channel that's both enabled in
+	Settings and actually populated on that User -- never on the raw value
+	the caller typed, so a caller who logs in with their email still gets
+	the code on WhatsApp too, if that's enabled and their User record has a
+	mobile_no/phone set (and vice versa).
+	"""
+	raw = identifier or mobile_no or email
+	kind, normalized = classify_identifier(raw)
 
 	_enforce_hard_safety_limit("request_otp", normalized)
 	settings = _get_settings()
 
-	if not MOBILE_RE.match(normalized):
+	if kind == "invalid":
 		_log_event(normalized, "Request OTP", "Invalid Format")
-		return {"message": _("If this number is registered, an OTP has been sent.")}
+		return {"message": _("If this is registered, an OTP has been sent.")}
 
 	rl_meta = _enforce_configurable_rate_limit("request_otp", normalized, settings)
 
-	key = _cache_key(normalized)
+	key = _cache_key(kind, normalized)
 	existing_raw = frappe.cache().get_value(key)
 	if existing_raw:
 		existing = json.loads(existing_raw)
@@ -148,9 +164,14 @@ def request_otp(mobile_no: str):
 			_log_event(normalized, "Request OTP", "Resend Cooldown", **rl_meta)
 			frappe.throw(_("Please wait before requesting another OTP."))
 
-	rows = find_user_by_mobile(normalized, settings.user_identifier_field)
-	if rows:
-		user = rows[0][0]
+	user = find_user_by_identifier(kind, normalized, settings)
+	if user:
+		# Always read the actual contact fields off the resolved User --
+		# never reuse the caller's raw input as the send target, since it
+		# may only be one of the two channels' identifiers.
+		target_mobile = frappe.db.get_value("User", user, settings.user_identifier_field)
+		target_email = user  # a User's `name` IS its email in Frappe
+
 		otp_length = cint(settings.otp_length)
 		otp = f"{secrets.randbelow(10**otp_length):0{otp_length}d}"
 
@@ -164,36 +185,54 @@ def request_otp(mobile_no: str):
 			"resend_after": str(add_to_date(now_datetime(), seconds=cint(settings.resend_cooldown_seconds))),
 		}
 		frappe.cache().set_value(key, json.dumps(session), expires_in_sec=cint(settings.otp_ttl_seconds))
-		# WhatsApp gateway expects the number with country code, no "+" (e.g. 919582245232)
-		send_whatsapp_otp(f"{settings.country_code}{normalized}", otp)
-		_log_event(normalized, "Request OTP", "Sent", **rl_meta)
+
+		channels = []
+		if settings.enable_whatsapp_otp and target_mobile:
+			# WhatsApp gateway expects the number with country code, no "+" (e.g. 919582245232)
+			send_whatsapp_otp(f"{settings.country_code}{target_mobile}", otp)
+			channels.append("WhatsApp")
+		if settings.enable_email_otp and target_email:
+			send_email_otp(target_email, otp, settings)
+			channels.append("Email")
+
+		if channels:
+			_log_event(normalized, "Request OTP", "Sent", channels_sent=", ".join(channels), **rl_meta)
+		else:
+			_log_event(
+				normalized,
+				"Request OTP",
+				"Not Registered",
+				detail="matched a User, but no enabled channel had a value to send to",
+				**rl_meta,
+			)
 	else:
 		_log_event(normalized, "Request OTP", "Not Registered", **rl_meta)
 
-	# Same response either way -- don't reveal whether the number is registered
-	return {"message": _("If this number is registered, an OTP has been sent.")}
+	# Same response either way -- don't reveal whether the identifier is registered
+	return {"message": _("If this is registered, an OTP has been sent.")}
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
-def verify_otp(mobile_no: str, otp: str):
-	normalized = normalize_mobile_no(mobile_no)
+def verify_otp(otp: str, identifier: str = None, mobile_no: str = None, email: str = None):
+	raw = identifier or mobile_no or email
+	kind, normalized = classify_identifier(raw)
 
 	_enforce_hard_safety_limit("verify_otp", normalized)
 	settings = _get_settings()
 
-	if not MOBILE_RE.match(normalized):
+	if kind == "invalid":
 		_log_event(normalized, "Verify OTP", "Invalid Format")
 		frappe.throw(_("Invalid or expired OTP"), frappe.AuthenticationError)
 
 	rl_meta = _enforce_configurable_rate_limit("verify_otp", normalized, settings)
 
-	key = _cache_key(normalized)
-	raw = frappe.cache().get_value(key)
-	if not raw:
+	key = _cache_key(kind, normalized)
+	raw_session = frappe.cache().get_value(key)
+	if not raw_session:
 		_log_event(normalized, "Verify OTP", "Invalid OTP", **rl_meta)
 		frappe.throw(_("Invalid or expired OTP"), frappe.AuthenticationError)
 
-	session = json.loads(raw)
+	session = json.loads(raw_session)
 	if cint(session["attempts"]) >= cint(settings.max_verify_attempts):
 		frappe.cache().delete_value(key)
 		_log_event(normalized, "Verify OTP", "Too Many Attempts", **rl_meta)

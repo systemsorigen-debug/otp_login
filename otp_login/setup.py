@@ -52,16 +52,47 @@ def _check_doctypes_exist():
 	return _check("doctypes_exist", "PASS", "APP", "All three doctypes exist")
 
 
-def _check_gateway_configured():
-	settings = frappe.get_cached_doc("WhatsApp OTP Settings")
-	if settings.gateway_url:
-		return _check("gateway_configured", "PASS", "CONFIG", "Gateway URL is set")
+def _check_channels_configured(settings):
+	"""Replaces the old gateway-only check now that email is a second,
+	independent channel. Each enabled channel is checked separately so a
+	FAIL names exactly which one still needs configuring."""
+	if not settings.enable_whatsapp_otp and not settings.enable_email_otp:
+		return _check(
+			"channels_configured",
+			"FAIL",
+			"CONFIG",
+			"Neither WhatsApp nor Email OTP is enabled -- an OTP can never be delivered. "
+			"This should be impossible to save via the Desk (Settings.validate() blocks it); "
+			"if you see this, the Settings row was written some other way.",
+		)
+
+	problems = []
+	if settings.enable_whatsapp_otp and not settings.gateway_url:
+		problems.append("WhatsApp is enabled but Gateway URL is blank")
+	if settings.enable_email_otp:
+		has_explicit = bool(settings.email_account)
+		has_default = bool(
+			frappe.db.get_value("Email Account", {"enable_outgoing": 1, "default_outgoing": 1}, "name")
+		)
+		if not has_explicit and not has_default:
+			problems.append(
+				"Email OTP is enabled, but no Email Account is set and no default outgoing "
+				"Email Account exists on this site"
+			)
+
+	if problems:
+		return _check(
+			"channels_configured",
+			"FAIL",
+			"CONFIG",
+			"; ".join(problems) + " -- normal right after a fresh install, configure before OTPs can send",
+		)
 	return _check(
-		"gateway_configured",
-		"FAIL",
+		"channels_configured",
+		"PASS",
 		"CONFIG",
-		"Gateway URL is blank -- normal right after a fresh install, "
-		"set it in WhatsApp OTP Settings before OTPs can send",
+		f"Enabled channel(s) fully configured: "
+		f"{', '.join(c for c, on in (('WhatsApp', settings.enable_whatsapp_otp), ('Email', settings.enable_email_otp)) if on)}",
 	)
 
 
@@ -126,10 +157,15 @@ def _reserved_test_number_is_safe():
 	return True
 
 
-def _check_http_self_test(gateway_configured: bool):
-	if not gateway_configured:
+def _check_http_self_test(whatsapp_configured: bool):
+	"""Only ever exercises the WhatsApp path with a live HTTP call, using the
+	reserved test number -- deliberately NOT extended to send a real test
+	email, since there's no equivalent "reserved, guaranteed-safe" email
+	address to target without either skipping the real send path or risking
+	a message landing in a real inbox."""
+	if not whatsapp_configured:
 		return _check(
-			"http_self_test", "NOT_RUN", "INTEGRATION", "Skipped -- gateway is not configured yet"
+			"http_self_test", "NOT_RUN", "INTEGRATION", "Skipped -- WhatsApp is not enabled/configured"
 		)
 
 	if not _reserved_test_number_is_safe():
@@ -149,7 +185,7 @@ def _check_http_self_test(gateway_configured: bool):
 	except Exception as e:
 		return _check("http_self_test", "BLOCKED", "INTEGRATION", f"Request to {url} failed: {e}")
 
-	expected = "If this number is registered, an OTP has been sent."
+	expected = "If this is registered, an OTP has been sent."
 	try:
 		# frappe.whitelist responses wrap the return value under "message";
 		# request_otp's own return is itself {"message": "..."}, so the real
@@ -176,7 +212,7 @@ def _check_http_self_test(gateway_configured: bool):
 def _check_reverse_proxy_trust(gateway_configured: bool):
 	if not gateway_configured:
 		return _check(
-			"reverse_proxy_trust", "NOT_RUN", "INTEGRATION", "Skipped -- gateway is not configured yet"
+			"reverse_proxy_trust", "NOT_RUN", "INTEGRATION", "Skipped -- WhatsApp is not enabled/configured"
 		)
 
 	import requests
@@ -235,19 +271,22 @@ def run_diagnostics(light: bool = False, quiet: bool = False) -> dict:
 		_check_app_registered(),
 	]
 	if not light:
-		gateway_check = _check_gateway_configured()
+		settings = frappe.get_cached_doc("WhatsApp OTP Settings")
+		channels_check = _check_channels_configured(settings)
+		whatsapp_configured = bool(settings.enable_whatsapp_otp and settings.gateway_url)
 		checks += [
-			gateway_check,
+			channels_check,
 			_check_redis(),
 			_check_scheduler(),
-			_check_http_self_test(gateway_check["status"] == "PASS"),
-			_check_reverse_proxy_trust(gateway_check["status"] == "PASS"),
+			_check_http_self_test(whatsapp_configured),
+			_check_reverse_proxy_trust(whatsapp_configured),
 		]
 
 	# Exit-code / summary rule: non-zero iff APP or INFRA contains a FAIL, or
-	# INTEGRATION contains a FAIL while CONFIG is PASS (gateway configured,
-	# so the integration failure is real). CONFIG's own FAIL never counts --
-	# an unconfigured gateway on a fresh install is expected, not a failure.
+	# INTEGRATION contains a FAIL while CONFIG is PASS (at least one channel
+	# fully configured, so the integration failure is real). CONFIG's own
+	# FAIL never counts -- an unconfigured channel on a fresh install is
+	# expected, not a failure.
 	config_pass = any(c["category"] == "CONFIG" and c["status"] == "PASS" for c in checks)
 	ok = not any(
 		(c["category"] in ("APP", "INFRA") and c["status"] == "FAIL")
@@ -295,7 +334,7 @@ def before_uninstall():
 
 	logs = frappe.get_all(
 		"WhatsApp OTP Log",
-		fields=["mobile_no", "action", "status", "ip_address", "detail", "creation"],
+		fields=["mobile_no", "action", "status", "channels_sent", "ip_address", "detail", "creation"],
 		limit_page_length=0,
 	)
 
@@ -335,8 +374,8 @@ def after_install():
 
 	run_diagnostics(light=True, quiet=False)
 
-	if not settings.gateway_url:
+	if settings.enable_whatsapp_otp and not settings.gateway_url:
 		print(
 			"\n[otp_login] Installed. Next step: set 'Gateway URL' in WhatsApp OTP Settings "
-			"before OTPs can send.\n"
+			"before WhatsApp OTPs can send.\n"
 		)

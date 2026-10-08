@@ -7,6 +7,7 @@
   "mobile_no",
   "action",
   "status",
+  "channels_sent",
   "ip_address",
   "rate_limit_section",
   "rate_limit_basis",
@@ -16,12 +17,12 @@
  ],
  "fields": [
   {
+   "description": "The identifier the caller entered -- a phone number or an email address.",
    "fieldname": "mobile_no",
    "fieldtype": "Data",
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "label": "Mobile No",
-   "options": "Phone"
+   "label": "Identifier"
   },
   {
    "fieldname": "action",
@@ -38,6 +39,13 @@
    "in_standard_filter": 1,
    "label": "Status",
    "options": "Sent\nNot Registered\nInvalid Format\nRate Limited\nResend Cooldown\nVerified\nInvalid OTP\nToo Many Attempts"
+  },
+  {
+   "description": "Which channel(s) the OTP actually went out on for a \"Sent\" row (e.g. \"WhatsApp, Email\"). Blank for every other status.",
+   "fieldname": "channels_sent",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Channels Sent"
   },
   {
    "fieldname": "ip_address",
@@ -75,7 +83,7 @@
  "icon": "fa fa-list-alt",
  "idx": 1,
  "links": [],
- "modified": "2026-08-21 00:00:00.000000",
+ "modified": "2026-10-08 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "WhatsApp OTP Login",
  "name": "WhatsApp OTP Log",

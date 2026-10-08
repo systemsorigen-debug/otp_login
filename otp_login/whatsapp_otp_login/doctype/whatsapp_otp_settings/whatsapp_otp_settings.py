@@ -23,7 +23,13 @@ class WhatsAppOTPSettings(Document):
 		)
 
 		country_code: DF.Data
+		email_account: DF.Link
+		email_message: DF.TextEditor
+		email_sender_name: DF.Data
+		email_subject: DF.Data
+		enable_email_otp: DF.Check
 		enable_rate_limit: DF.Check
+		enable_whatsapp_otp: DF.Check
 		gateway_url: DF.SmallText
 		log_retention_days: DF.Int
 		max_verify_attempts: DF.Int
@@ -42,6 +48,9 @@ class WhatsAppOTPSettings(Document):
 	# end: auto-generated types
 
 	def validate(self):
+		if not self.enable_whatsapp_otp and not self.enable_email_otp:
+			frappe.throw("Enable at least one of WhatsApp OTP or Email OTP -- otherwise an OTP can never be delivered.")
+
 		if self.enable_rate_limit:
 			for field in (
 				"request_otp_limit",
@@ -62,5 +71,5 @@ class WhatsAppOTPSettings(Document):
 			if cint(self.get(field)) < 1:
 				frappe.throw(f"{self.meta.get_label(field)} must be greater than 0")
 
-		if not COUNTRY_CODE_RE.match(self.country_code or ""):
+		if self.enable_whatsapp_otp and not COUNTRY_CODE_RE.match(self.country_code or ""):
 			frappe.throw("Country Code must be 1-4 digits, no '+' or spaces")

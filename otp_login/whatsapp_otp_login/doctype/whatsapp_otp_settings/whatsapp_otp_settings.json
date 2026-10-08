@@ -5,11 +5,22 @@
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
+  "otp_channels_section",
+  "enable_whatsapp_otp",
+  "otp_channels_column_break",
+  "enable_email_otp",
+  "whatsapp_section",
   "gateway_url",
   "static_parameters_section",
   "parameters",
   "use_post",
   "use_json",
+  "email_section",
+  "email_account",
+  "email_sender_name",
+  "email_column_break",
+  "email_subject",
+  "email_message",
   "rate_limit_section",
   "enable_rate_limit",
   "rate_limit_basis",
@@ -30,6 +41,35 @@
   "user_identifier_field"
  ],
  "fields": [
+  {
+   "fieldname": "otp_channels_section",
+   "fieldtype": "Section Break",
+   "label": "OTP Channels"
+  },
+  {
+   "default": "1",
+   "description": "Send the OTP over WhatsApp. On an existing install this defaults to on, so upgrading never changes current behavior on its own.",
+   "fieldname": "enable_whatsapp_otp",
+   "fieldtype": "Check",
+   "label": "Enable WhatsApp OTP"
+  },
+  {
+   "fieldname": "otp_channels_column_break",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "description": "Send the OTP over email as well. If both channels are enabled, the same OTP is sent on both, regardless of which identifier (phone or email) the caller entered -- request_otp/verify_otp always resolve to one real User first, then fan out to every enabled channel that User actually has a value for.",
+   "fieldname": "enable_email_otp",
+   "fieldtype": "Check",
+   "label": "Enable Email OTP"
+  },
+  {
+   "depends_on": "eval:doc.enable_whatsapp_otp",
+   "fieldname": "whatsapp_section",
+   "fieldtype": "Section Break",
+   "label": "WhatsApp Configuration"
+  },
   {
    "description": "The endpoint that sends the WhatsApp OTP message. Left blank right after install -- otp_login's own diagnostics (and runtime code) treat this as an expected, not-yet-configured state, not an error.",
    "fieldname": "gateway_url",
@@ -64,6 +104,43 @@
    "label": "Use JSON Body"
   },
   {
+   "depends_on": "eval:doc.enable_email_otp",
+   "fieldname": "email_section",
+   "fieldtype": "Section Break",
+   "label": "Email Configuration"
+  },
+  {
+   "description": "Which Email Account to send OTP emails from. Leave blank to use the site's default outgoing Email Account.",
+   "fieldname": "email_account",
+   "fieldtype": "Link",
+   "label": "Email Account",
+   "options": "Email Account"
+  },
+  {
+   "description": "Optional display name shown to the recipient, e.g. \"Vedica Scholars\" <noreply@example.com>. Leave blank to use the Email Account's own name.",
+   "fieldname": "email_sender_name",
+   "fieldtype": "Data",
+   "label": "Sender Display Name"
+  },
+  {
+   "fieldname": "email_column_break",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Your OTP Code",
+   "description": "Supports {{otp}} as a placeholder.",
+   "fieldname": "email_subject",
+   "fieldtype": "Data",
+   "label": "Email Subject"
+  },
+  {
+   "default": "<p>Your OTP code is <strong>{{otp}}</strong>. It will expire shortly. If you did not request this, you can ignore this email.</p>",
+   "description": "Supports {{otp}} as a placeholder. Rendered as HTML.",
+   "fieldname": "email_message",
+   "fieldtype": "Text Editor",
+   "label": "Email Message"
+  },
+  {
    "fieldname": "rate_limit_section",
    "fieldtype": "Section Break",
    "label": "Rate Limiting"
@@ -78,6 +155,7 @@
   {
    "default": "IP Address",
    "depends_on": "enable_rate_limit",
+   "description": "\"Mobile Number\" applies to whichever identifier (phone or email) the caller actually entered -- the option name predates email support but the behavior now covers both.",
    "fieldname": "rate_limit_basis",
    "fieldtype": "Select",
    "label": "Rate Limit Basis",
@@ -129,7 +207,8 @@
   },
   {
    "default": "91",
-   "description": "Prefixed to the normalized 10-digit number before sending to the WhatsApp gateway, e.g. 91 → 919582245232. Digits only, no \"+\", 1-4 digits.",
+   "depends_on": "eval:doc.enable_whatsapp_otp",
+   "description": "Prefixed to the normalized 10-digit number before sending to the WhatsApp gateway, e.g. 91 → 919582245232. Digits only, no \"+\", 1-4 digits. Only used for the WhatsApp channel.",
    "fieldname": "country_code",
    "fieldtype": "Data",
    "label": "Country Code"
@@ -147,14 +226,14 @@
   },
   {
    "default": "300",
-   "description": "How long a generated OTP stays valid, in seconds.",
+   "description": "How long a generated OTP stays valid, in seconds. The same OTP value is used for every channel it's sent on.",
    "fieldname": "otp_ttl_seconds",
    "fieldtype": "Int",
    "label": "OTP Validity (seconds)"
   },
   {
    "default": "60",
-   "description": "Minimum seconds between two OTP requests for the same mobile number.",
+   "description": "Minimum seconds between two OTP requests for the same entered identifier.",
    "fieldname": "resend_cooldown_seconds",
    "fieldtype": "Int",
    "label": "Resend Cooldown (seconds)"
@@ -173,7 +252,7 @@
   },
   {
    "default": "mobile_no",
-   "description": "Which field on the User doctype identifies a user by phone number.",
+   "description": "Which field on the User doctype identifies a user by phone number. Used whenever the caller enters a phone number, regardless of which channel(s) the resulting OTP is delivered on -- a caller who types their email is always matched directly against User.name (the User's own email) instead.",
    "fieldname": "user_identifier_field",
    "fieldtype": "Select",
    "label": "User Identifier Field",
@@ -184,7 +263,7 @@
  "idx": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-08-21 00:00:00.000000",
+ "modified": "2026-10-08 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "WhatsApp OTP Login",
  "name": "WhatsApp OTP Settings",
